@@ -35,11 +35,11 @@ ui.inject_css()
 @st.cache_data(show_spinner=False)
 def get_kb() -> pd.DataFrame:
     if not os.path.exists(config.KB_PATH):
-        return build_knowledge_base(verbose=False)
+        return build_knowledge_base(rebuild_processed=False, verbose=False)
     return load_knowledge_base()
 
 
-@st.cache_data(show_spinner="Optimising portfolio…")
+@st.cache_data(show_spinner="Optimising portfolio…", max_entries=5, ttl=900)
 def run_optimization(profile_dict: dict, _kb: pd.DataFrame):
     profile = InvestorProfile(**profile_dict)
     scored = score_stocks(_kb, profile)
@@ -62,24 +62,30 @@ st.sidebar.markdown(
     "<div style='color:#8ca0bd;font-size:.82rem;margin:2px 0 14px;'>Investor Profile Studio</div>",
     unsafe_allow_html=True,
 )
-st.sidebar.caption("Type a query in plain English, or fine-tune the controls.")
+st.sidebar.caption("Type a hypothetical scenario in plain English, or fine-tune the controls. Do not enter real account details or other personal information.")
 
 query = st.sidebar.text_area(
     "Natural-language query",
     placeholder='e.g. "Invest 5 million PKR for 5 years with medium risk, '
                 'return above 30%, prefer banking, avoid technology"',
-    height=90,
+    height=90, max_chars=500,
 )
 
-parsed = parse_query(query, SECTORS) if query.strip() else InvestorProfile()
+# A plain-language query can contain unsupported numbers. Keep the demo
+# within the controls' simulation range rather than raising a Streamlit error.
+try:
+    parsed = parse_query(query, SECTORS) if query.strip() else InvestorProfile()
+except (ValueError, OverflowError):
+    parsed = InvestorProfile()
+    st.sidebar.warning("Could not parse that scenario. Try the controls below.")
 
-amount = st.sidebar.number_input("Investment amount (PKR)", 100_000, 10_000_000_000,
-                                 int(parsed.amount), step=100_000)
-duration = st.sidebar.slider("Duration (years)", 1, 20, int(parsed.duration_years))
+amount = st.sidebar.number_input("Hypothetical investment amount (PKR)", 100_000, 10_000_000_000,
+                                 int(max(100_000, min(10_000_000_000, parsed.amount))), step=100_000)
+duration = st.sidebar.slider("Duration (years)", 1, 20, max(1, min(20, int(parsed.duration_years))))
 risk = st.sidebar.select_slider("Risk appetite", ["low", "medium", "high"],
                                 value=parsed.risk_appetite)
 target = st.sidebar.slider("Target annual return (%)", 0, 100,
-                           int(parsed.target_return * 100)) / 100
+                           max(0, min(100, int(parsed.target_return * 100)))) / 100
 preferred = st.sidebar.multiselect("Preferred sectors", SECTORS,
                                    [s for s in parsed.preferred_sectors if s in SECTORS])
 excluded = st.sidebar.multiselect("Excluded sectors", SECTORS,
@@ -99,10 +105,14 @@ profile = InvestorProfile(**profile_dict)
 run = st.sidebar.button("🚀 Build Portfolio", type="primary", width="stretch")
 
 st.sidebar.divider()
-if st.sidebar.button("🔄 Rebuild knowledge base", width="stretch"):
-    get_kb.clear()
-    build_knowledge_base(verbose=False)
-    st.sidebar.success("Knowledge base rebuilt.")
+if os.path.isdir(config.RAW_DATA_DIR):
+    if st.sidebar.button("🔄 Rebuild knowledge base", width="stretch"):
+        build_knowledge_base(verbose=False)
+        get_kb.clear()
+        run_optimization.clear()
+        st.sidebar.success("Knowledge base rebuilt.")
+else:
+    st.sidebar.caption("Hosted demo uses the bundled historical dataset; rebuilding from raw files is available when running locally with the source data.")
 
 
 # ---------------------------------------------------------------------------
@@ -116,6 +126,13 @@ ui.hero(
     "and target return.",
     ["🏛️ 15 PSX Companies", "📅 5-Year History (2017–2022)", "🧭 9 Sectors",
      "⚙️ Hill Climbing + Simulated Annealing", "🧠 Explainable AI"],
+)
+
+st.warning(
+    "Educational simulation only. The data cover November 2017 to November 2022, "
+    "not current market prices. Dividend inputs are estimates. The optimizer uses historical "
+    "returns and soft constraints; results are illustrative, not financial advice, forecasts, "
+    "or guarantees. No trades or payments are made."
 )
 
 # ---------------------------------------------------------------------------
@@ -278,7 +295,7 @@ with tab_viz:
                              f"{profile.duration_years} years",
                        xaxis_title="year", yaxis_title="value (PKR)")
     st.plotly_chart(ui.plotly_theme(grow), width="stretch")
-    st.caption("Projection compounds the optimised expected return; the band reflects "
+    st.caption("Historical-assumption scenario compounds the optimised historical mean return; the band reflects "
                "±1 annual volatility. Illustrative only — not a guarantee.")
 
 # ---- Explainability tab ----------------------------------------------------
@@ -286,6 +303,7 @@ with tab_explain:
     ui.section("Why this portfolio?", "Transparent, factor-level reasoning behind every pick.")
     ex = explain_portfolio(problem, best_w, scored, profile, best.method)
     st.info(ex["summary"])
+    st.caption("The volatility and allocation limits are soft penalties, not guaranteed hard constraints. Check each reported metric against the selected limits.")
     st.markdown("#### Per-stock reasoning")
     for line in ex["stock_explanations"]:
         st.markdown(f"- {line}")
