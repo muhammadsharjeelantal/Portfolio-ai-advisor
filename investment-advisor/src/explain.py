@@ -61,13 +61,14 @@ def explain_portfolio(problem: PortfolioProblem, weights: np.ndarray,
     # Portfolio-level narrative.
     target_txt = ("meets" if m["expected_return"] >= profile.target_return
                   else "falls short of")
+    cap_relation = "within" if m["volatility"] <= profile.max_portfolio_volatility else "above"
     summary = (
         f"Using {method}, the system built a {m['n_holdings']}-stock portfolio with an "
         f"expected annual return of {m['expected_return']:.1%} and annual volatility of "
         f"{m['volatility']:.1%} (Sharpe {m['sharpe']:.2f}). This {target_txt} your "
-        f"{profile.target_return:.0%} target return while respecting your "
-        f"{profile.risk_appetite}-risk appetite (volatility cap "
-        f"{profile.max_portfolio_volatility:.0%}). Diversification index is "
+        f"{profile.target_return:.0%} target; annual volatility is {cap_relation} the "
+        f"{profile.risk_appetite}-risk soft cap of "
+        f"{profile.max_portfolio_volatility:.0%}. Diversification index is "
         f"{m['diversification']:.2f} across {len(sector_w)} sectors, with no single "
         f"position above {weights.max():.1%}."
     )
